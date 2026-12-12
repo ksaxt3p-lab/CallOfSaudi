@@ -1,0 +1,1051 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,
+maximum-scale=1,user-scalable=no">
+<title>CALL OF SAUDI | 5xuc</title>
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;background:#080b0d;color:white;
+ font-family:Tahoma,Arial,sans-serif;
+ overflow:hidden;user-select:none;
+ touch-action:none;
+}
+#game{
+ position:absolute;inset:0;margin:auto;
+ width:min(100vw,162.162vh);
+ height:min(100vh,61.6667vw);
+ background:#b98248;
+ overflow:hidden;
+}
+canvas{width:100%;height:100%;display:block}
+.overlay{
+ position:absolute;inset:0;display:flex;
+ align-items:center;justify-content:center;
+ flex-direction:column;text-align:center;
+ background:radial-gradient(ellipse at center,
+ #141a1c88,#05090bf5);
+ z-index:5;
+}
+.hidden{display:none!important}
+.logo{
+ font-family:Impact,"Arial Black",sans-serif;
+ font-weight:1000;line-height:.92;
+ font-size:clamp(30px,7vw,100px);
+ letter-spacing:3px;
+ color:#eee8d8;
+ text-shadow:0 5px 0 #33271f,0 8px 30px black;
+}
+.gold{color:#e7b34e}
+.sub{
+ font-size:clamp(11px,1.7vw,22px);
+ color:#ebc580;margin:1.5% 0;
+ letter-spacing:2px;
+}
+button{
+ cursor:pointer;border:1px solid #f1ca72;
+ padding:1% 5%;background:#c18d36;
+ border-radius:5px;color:#15110b;
+ font:bold clamp(13px,1.8vw,24px) Tahoma;
+ box-shadow:0 4px 20px #0008;
+ touch-action:manipulation;
+}
+button:hover{background:#f3c66b}
+.info{
+ font-size:clamp(9px,1.2vw,16px);
+ color:#d5d4cd;margin:1.2% 0;
+ line-height:1.8;
+}
+.credit{
+ position:absolute;right:2%;top:2%;
+ color:#FFF;font-weight:bold;
+ font-size:clamp(10px,1.4vw,19px);
+ text-align:right;z-index:8;
+ text-shadow:0 2px 4px black;
+ pointer-events:none;
+}
+.credit span{color:#edbd60}
+#rotate{
+ display:none;position:fixed;bottom:3%;
+ width:100%;text-align:center;
+ color:#edbd60;font-size:14px;
+ pointer-events:none;
+}
+@media(orientation:portrait){
+ #rotate{display:block}
+}
+</style>
+</head>
+<body>
+
+<div id="game">
+
+<canvas id="c" width="1200" height="740"></canvas>
+
+<div class="credit">
+ برمجة وتطوير<br>
+ <span dir="ltr">discord : 5xuc</span>
+</div>
+
+<div id="menu" class="overlay">
+ <div class="logo" dir="ltr">
+ CALL OF<br><span class="gold">SAUDI</span>
+ </div>
+ <div class="sub">النجاة في الصحراء</div>
+ <div class="info" id="description">
+ صحراء مهجورة • زومبي بلا نهاية • قاتل من أجل البقاء<br>
+ اجمع النقاط وافتح صندوق الحظ وحطم رقمك القياسي
+ </div>
+ <button id="start">ابدأ اللعب</button>
+ <div class="info" id="record"></div>
+ <div class="info">
+ WASD للتحرك — الفأرة للتصويب — E للصندوق — Q لتبديل السلاح<br>
+ على الجوال استخدم عصا الحركة وأزرار الشاشة
+ </div>
+</div>
+
+</div>
+
+<div id="rotate">📱 للحصول على تجربة أفضل، أدر الجوال أفقيًا</div>
+
+<script>
+"use strict";
+
+const canvas=document.getElementById("c");
+const g=canvas.getContext("2d");
+const menu=document.getElementById("menu");
+const start=document.getElementById("start");
+const desc=document.getElementById("description");
+const record=document.getElementById("record");
+
+const W=1200,H=740;
+const MW=2400,MH=1650;
+const TAU=Math.PI*2;
+
+const rand=(a,b)=>a+Math.random()*(b-a);
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+
+let state="menu",time=0,kills=0,coins=0;
+let p,zombies,shots,particles,pickups,objects;
+let cam={x:0,y:0};
+let keys={},fire=false,autoFire=false;
+let mouse={x:600,y:370,active:false};
+let joy={x:0,y:0,id:null,bx:0,by:0};
+let fireId=null;
+let note="",noteTime=0;
+let shake=0,damageFlash=0;
+let audio=null,sound=true;
+let best=0,weapon=0,owned=[0],cool=0;
+let chest,boxCool=0,spawnTimer=0;
+let world;
+let touchMode=matchMedia("(pointer:coarse)").matches;
+
+try{best=Number(localStorage.getItem("saudiBest"))||0}
+catch(e){}
+
+const weapons=[
+ {name:"نبض الصحراء",color:"#7feaff",rate:.23,
+ damage:28,speed:700,count:1,spread:0},
+ {name:"عاصفة الرمال",color:"#ffcb61",rate:.55,
+ damage:23,speed:600,count:6,spread:.16},
+ {name:"البرق الأزرق",color:"#46aaff",rate:.085,
+ damage:18,speed:850,count:1,spread:.07},
+ {name:"شمس الربع الخالي",color:"#ff6938",rate:.7,
+ damage:95,speed:550,count:1,spread:0,blast:115},
+ {name:"طاقة الزمرد",color:"#38ffb0",rate:.13,
+ damage:43,speed:900,count:2,spread:.085}
+];
+
+function circle(x,y,r,color){
+ g.fillStyle=color;g.beginPath();
+ g.arc(x,y,r,0,TAU);g.fill();
+}
+
+function rect(x,y,w,h,color){
+ g.fillStyle=color;g.fillRect(x,y,w,h);
+}
+
+function ellipse(x,y,w,h,color){
+ g.fillStyle=color;g.beginPath();
+ g.ellipse(x,y,w,h,0,0,TAU);g.fill();
+}
+
+function line(x,y,X,Y,color,width=2){
+ g.strokeStyle=color;g.lineWidth=width;
+ g.beginPath();g.moveTo(x,y);g.lineTo(X,Y);
+ g.stroke();
+}
+
+function poly(points,color){
+ g.beginPath();g.fillStyle=color;
+ points.forEach(([x,y],i)=>{
+  if(i===0)g.moveTo(x,y);else g.lineTo(x,y);
+ });
+ g.closePath();g.fill();
+}
+
+function text(s,x,y,size,color="#fff",align="center"){
+ g.font="bold "+size+"px Tahoma,Arial";
+ g.textAlign=align;g.textBaseline="middle";
+ g.fillStyle=color;g.fillText(s,x,y);
+}
+
+function panel(x,y,w,h){
+ rect(x,y,w,h,"rgba(10,15,18,.83)");
+ rect(x,y,w,2,"#c69c51");
+}
+
+function format(t){
+ let m=Math.floor(t/60);
+ let s=Math.floor(t%60);
+ return String(m).padStart(2,"0")+":"+
+ String(s).padStart(2,"0");
+}
+
+function beep(freq,duration=.09,type="sine",volume=.04){
+ if(!sound||!audio)return;
+ try{
+  const o=audio.createOscillator();
+  const a=audio.createGain();
+  o.type=type;o.frequency.value=freq;
+  o.frequency.exponentialRampToValueAtTime(
+   Math.max(30,freq*.45),audio.currentTime+duration);
+  a.gain.value=volume;
+  a.gain.exponentialRampToValueAtTime(
+   .001,audio.currentTime+duration);
+  o.connect(a);a.connect(audio.destination);
+  o.start();o.stop(audio.currentTime+duration);
+ }catch(e){}
+}
+
+function message(s){
+ note=s;noteTime=2.5;
+}
+
+function createWorld(){
+ world=document.createElement("canvas");
+ world.width=MW;world.height=MH;
+ const b=world.getContext("2d");
+ const gradient=b.createLinearGradient(0,0,MW,MH);
+ gradient.addColorStop(0,"#eac381");
+ gradient.addColorStop(.5,"#ce995b");
+ gradient.addColorStop(1,"#e3b36c");
+ b.fillStyle=gradient;b.fillRect(0,0,MW,MH);
+
+ for(let i=0;i<1900;i++){
+  const x=rand(0,MW),y=rand(0,MH);
+  b.strokeStyle=i%2?"#80532721":"#fff2bc35";
+  b.lineWidth=rand(1,3);
+  b.beginPath();
+  b.moveTo(x,y);
+  b.quadraticCurveTo(x+25,y-7,x+rand(35,95),y);
+  b.stroke();
+ }
+
+ for(let i=0;i<16000;i++){
+  b.fillStyle=i%2?"#70411e24":"#ffedba40";
+  b.fillRect(rand(0,MW),rand(0,MH),rand(1,4),rand(1,3));
+ }
+
+ for(let i=0;i<180;i++){
+  let x=rand(100,MW-100),y=rand(100,MH-100);
+  for(let j=0;j<6;j++){
+   b.beginPath();
+   b.strokeStyle="#81703c";
+   b.lineWidth=2;
+   b.moveTo(x,y);
+   b.lineTo(x+rand(-10,10),y-rand(3,15));
+   b.stroke();
+  }
+ }
+}
+
+function makeObjects(){
+ objects=[
+  {x:460,y:380,r:71,type:"tent"},
+  {x:770,y:1080,r:69,type:"tent"},
+  {x:1760,y:440,r:74,type:"tent"},
+  {x:1880,y:1280,r:68,type:"tent"},
+  {x:1030,y:570,r:66,type:"tent"},
+  {x:1530,y:1040,r:66,type:"tent"},
+  {x:650,y:710,r:53,type:"car"},
+  {x:1460,y:570,r:53,type:"car"},
+  {x:1040,y:1110,r:53,type:"car"},
+  {x:2010,y:750,r:53,type:"car"},
+  {x:430,y:1290,r:53,type:"car"}
+ ];
+
+ for(let i=0;i<30;i++){
+  const o={x:rand(170,MW-170),y:rand(170,MH-170),
+   r:rand(18,35),type:"rock"};
+  if(dist(o,p)>270&&dist(o,chest)>120&&
+   objects.every(a=>dist(a,o)>a.r+o.r+65)){
+   objects.push(o);
+  }
+ }
+}
+
+function reset(){
+ time=0;kills=0;coins=0;weapon=0;
+ owned=[0];cool=0;boxCool=0;
+ damageFlash=0;shake=0;spawnTimer=0;
+ p={x:1200,y:825,r:18,hp:100,angle:0,inv:0};
+ chest={x:1370,y:835};
+ shots=[];particles=[];pickups=[];zombies=[];
+ note="";noteTime=0;
+ keys={};fire=false;fireId=null;
+ joy.id=null;joy.x=joy.y=0;
+ autoFire=touchMode;
+ mouse.active=false;
+ makeObjects();
+ cam.x=p.x-W/2;cam.y=p.y-H/2;
+ for(let i=0;i<10;i++)spawn();
+}
+
+function freeAt(x,y,r){
+ if(x<105+r||y<105+r||x>MW-105-r||y>MH-105-r)
+  return false;
+ return !objects.some(o=>Math.hypot(o.x-x,o.y-y)<o.r+r);
+}
+
+function move(a,dx,dy){
+ let nx=a.x+dx,ny=a.y+dy;
+ if(freeAt(nx,a.y,a.r))a.x=nx;
+ if(freeAt(a.x,ny,a.r))a.y=ny;
+}
+
+function spawn(){
+ for(let i=0;i<80;i++){
+  const a=rand(0,TAU),d=rand(480,820);
+  let x=p.x+Math.cos(a)*d,y=p.y+Math.sin(a)*d;
+  if(!freeAt(x,y,18))continue;
+  const fast=time>25&&Math.random()<.25;
+  const big=time>60&&Math.random()<.12;
+  const hp=(big?180:fast?42:60)+Math.floor(time/25)*5;
+  zombies.push({
+   x,y,r:big?23:15,hp,max:hp,
+   speed:(big?39:fast?108:rand(44,66))+
+     Math.min(52,time*.16),
+   big,fast,walk:rand(0,TAU),
+   style:Math.floor(rand(0,3)),
+   hit:0,side:Math.random()<.5?-1:1,
+   angle:0
+  });
+  return true;
+ }
+ return false;
+}
+
+function burst(x,y,color,n=12,power=130){
+ for(let i=0;i<n;i++){
+  const a=rand(0,TAU),s=rand(15,power);
+  particles.push({x,y,vx:Math.cos(a)*s,
+   vy:Math.sin(a)*s,life:rand(.2,.65),
+   color,r:rand(2,5)});
+ }
+}
+
+function nearest(){
+ let target=null,bestD=Infinity;
+ for(const z of zombies){
+  const d=dist(p,z);
+  if(d<bestD){bestD=d;target=z}
+ }
+ return target;
+}
+
+function shoot(angle){
+ const w=weapons[weapon];
+ cool=w.rate;
+ for(let i=0;i<w.count;i++){
+  let a=angle+(i-(w.count-1)/2)*w.spread;
+  if(w.count===1)a+=rand(-w.spread,w.spread);
+  shots.push({
+   x:p.x+Math.cos(a)*25,y:p.y+Math.sin(a)*25,
+   vx:Math.cos(a)*w.speed,vy:Math.sin(a)*w.speed,
+   life:1.35,damage:w.damage,color:w.color,
+   blast:w.blast||0
+  });
+ }
+ beep(weapon===3?145:420+weapon*70,.095,"triangle");
+}
+
+function switchWeapon(){
+ if(owned.length<2){
+  message("افتح صندوق الحظ للحصول على معدات جديدة");
+  return;
+ }
+ weapon=owned[(owned.indexOf(weapon)+1)%owned.length];
+ message(weapons[weapon].name);
+ beep(650);
+}
+
+function openBox(){
+ if(dist(p,chest)>110){
+  message("اقترب من صندوق الحظ أولاً");
+  return;
+ }
+ if(boxCool>0){
+  message("انتظر "+Math.ceil(boxCool)+" ثانية");
+  return;
+ }
+ if(coins<100){
+  message("تحتاج إلى 100 نقطة لفتح الصندوق");
+  return;
+ }
+ coins-=100;boxCool=5;
+ let options=[1,2,3,4].filter(i=>!owned.includes(i));
+ if(options.length){
+  weapon=options[Math.floor(Math.random()*options.length)];
+  owned.push(weapon);
+  message("حصلت على: "+weapons[weapon].name);
+ }else{
+  p.hp=100;p.inv=6;
+  message("صحة كاملة ودرع حماية لمدة 6 ثوانٍ");
+ }
+ burst(chest.x,chest.y,"#ffdc65",40,220);
+ beep(980,.35);
+}
+
+function hurt(z,damage){
+ z.hp-=damage;z.hit=.1;
+}
+
+function update(dt){
+ time+=dt;cool-=dt;
+ noteTime-=dt;boxCool=Math.max(0,boxCool-dt);
+ p.inv=Math.max(0,p.inv-dt);
+ damageFlash=Math.max(0,damageFlash-dt*2);
+ shake=Math.max(0,shake-dt*35);
+
+ let dx=(keys.KeyD||keys.ArrowRight?1:0)-
+        (keys.KeyA||keys.ArrowLeft?1:0)+joy.x;
+ let dy=(keys.KeyS||keys.ArrowDown?1:0)-
+        (keys.KeyW||keys.ArrowUp?1:0)+joy.y;
+
+ let len=Math.max(1,Math.hypot(dx,dy));
+ let speed=keys.ShiftLeft?290:220;
+ move(p,dx/len*speed*dt,dy/len*speed*dt);
+
+ cam.x=clamp(p.x-W/2,0,MW-W);
+ cam.y=clamp(p.y-H/2,0,MH-H);
+
+ let target=nearest();
+
+ if(mouse.active&&!touchMode&&!autoFire){
+  p.angle=Math.atan2(mouse.y+cam.y-p.y,mouse.x+cam.x-p.x);
+ }else if(target){
+  p.angle=Math.atan2(target.y-p.y,target.x-p.x);
+ }
+
+ if((fire||keys.Space||autoFire)&&cool<=0){
+  if(!autoFire||fire||keys.Space||
+    (target&&dist(target,p)<590))shoot(p.angle);
+ }
+
+ for(const z of zombies){
+  z.walk+=dt*7;z.hit=Math.max(0,z.hit-dt);
+  let a=Math.atan2(p.y-z.y,p.x-z.x);
+  z.angle=a;
+  let s=z.speed*dt;
+  let ox=z.x,oy=z.y;
+  move(z,Math.cos(a)*s,Math.sin(a)*s);
+
+  if(Math.hypot(z.x-ox,z.y-oy)<s*.55){
+   let b=a+z.side*1.4;
+   move(z,Math.cos(b)*s,Math.sin(b)*s);
+   if(Math.hypot(z.x-ox,z.y-oy)<s*.3)z.side*=-1;
+  }
+
+  for(const other of zombies){
+   if(other===z)continue;
+   let d=dist(z,other);
+   if(d>0&&d<z.r+other.r){
+    move(z,(z.x-other.x)/d*dt*38,
+     (z.y-other.y)/d*dt*38);
+   }
+  }
+
+  if(dist(z,p)<z.r+p.r+5&&p.inv<=0){
+   p.hp-=z.big?22:11;
+   p.inv=.7;damageFlash=.4;shake=7;
+   beep(100,.2,"sawtooth");
+   if(p.hp<=0){p.hp=0;gameOver();return}
+  }
+ }
+
+ for(let i=shots.length-1;i>=0;i--){
+  const b=shots[i];
+  b.x+=b.vx*dt;b.y+=b.vy*dt;b.life-=dt;
+  let impact=!freeAt(b.x,b.y,2);
+
+  if(!impact){
+   for(const z of zombies){
+    if(z.hp>0&&dist(b,z)<z.r+6){
+     hurt(z,b.damage);impact=true;
+     break;
+    }
+   }
+  }
+
+  if(impact||b.life<=0){
+   if(impact){
+    burst(b.x,b.y,b.color,b.blast?28:5,b.blast?240:90);
+    if(b.blast){
+     for(const z of zombies){
+      if(dist(z,b)<b.blast)hurt(z,b.damage*.65);
+     }
+     shake=5;beep(90,.24);
+    }
+   }
+   shots.splice(i,1);
+  }
+ }
+
+ for(let i=zombies.length-1;i>=0;i--){
+  const z=zombies[i];
+  if(z.hp<=0){
+   kills++;coins+=z.big?40:20;
+   burst(z.x,z.y,"#a7ce76",17);
+   if(Math.random()<.16){
+    pickups.push({x:z.x,y:z.y,life:18});
+   }
+   zombies.splice(i,1);
+   beep(230,.07);
+  }
+ }
+
+ const desired=Math.min(42,10+Math.floor(time/18)+
+   Math.floor(kills/25));
+ spawnTimer-=dt;
+ if(zombies.length<desired&&spawnTimer<=0){
+  spawn();spawnTimer=.22;
+ }
+
+ for(let i=pickups.length-1;i>=0;i--){
+  let h=pickups[i];h.life-=dt;
+  if(dist(h,p)<37&&p.hp<100){
+   p.hp=Math.min(100,p.hp+25);
+   message("استعدت 25 نقطة صحة");
+   beep(810,.16);pickups.splice(i,1);
+  }else if(h.life<=0)pickups.splice(i,1);
+ }
+
+ for(let i=particles.length-1;i>=0;i--){
+  let a=particles[i];
+  a.x+=a.vx*dt;a.y+=a.vy*dt;a.life-=dt;
+  a.vx*=.96;a.vy*=.96;
+  if(a.life<=0)particles.splice(i,1);
+ }
+}
+
+function mountain(x,y,a,s){
+ g.save();g.translate(x,y);g.rotate(a);g.scale(s,s);
+ poly([[-85,55],[-50,-12],[-10,-87],
+ [29,-39],[79,55]],"#654431");
+ poly([[-85,55],[-10,-87],[-23,21]],"#9b6b48");
+ poly([[-10,-87],[29,-39],[79,55],[5,18]],"#76503b");
+ poly([[-10,-87],[-23,21],[5,18]],"#c28a58");
+ line(-9,-77,5,18,"#d9a371",3);
+ g.restore();
+}
+
+function mountains(){
+ for(let x=0;x<MW+120;x+=105){
+  mountain(x,60,0,1+.12*Math.sin(x));
+  mountain(x,MH-60,Math.PI,1+.1*Math.cos(x));
+ }
+ for(let y=0;y<MH+100;y+=105){
+  mountain(55,y,-Math.PI/2,1);
+  mountain(MW-55,y,Math.PI/2,1);
+ }
+}
+
+function drawObject(o){
+ g.save();g.translate(o.x,o.y);
+ ellipse(7,14,o.r+12,o.r*.67,"#40211644");
+
+ if(o.type==="tent"){
+  line(-60,0,-90,44,"#554531",3);
+  line(60,0,90,44,"#554531",3);
+  poly([[-77,42],[-48,-35],[5,-63],
+   [70,38]],"#65523e");
+  poly([[5,-63],[62,-35],[80,42],[66,38]],"#423528");
+  poly([[-77,42],[5,-63],[68,42]],"#8d7650");
+  poly([[-29,42],[3,-34],[31,42]],"#201c17");
+  poly([[-29,42],[3,-34],[-4,42]],"#4a3a2b");
+  line(-75,40,5,-63,"#d0b27b",4);
+  line(5,-63,68,40,"#c2a26e",4);
+  line(-66,27,-33,27,"#833d31",7);
+  line(32,27,63,27,"#833d31",7);
+  line(-56,13,-27,13,"#c3b184",3);
+  line(29,13,52,13,"#c3b184",3);
+  rect(-6,-73,5,16,"#39291d");
+ }else if(o.type==="car"){
+  g.rotate(-.3);
+  for(let x of [-33,33]){
+   rect(x-9,-31,18,17,"#19191a");
+   rect(x-9,14,18,17,"#19191a");
+  }
+  rect(-56,-24,112,48,"#3d3330");
+  rect(-49,-20,98,40,"#77503b");
+  rect(-25,-19,46,38,"#282728");
+  rect(-18,-15,30,30,"#494342");
+  rect(26,-19,23,38,"#292526");
+  line(-46,-15,45,11,"#221d1c",4);
+
+  for(let i=0;i<9;i++){
+   let t=(time*1.8+i*.17)%1;
+   circle(24+Math.sin(i*23)*15,-8-t*72,
+    8+t*15,"rgba(38,35,33,"+(.38*(1-t))+")");
+  }
+  for(let i=0;i<8;i++){
+   let x=24+Math.sin(i*5)*16;
+   let h=20+13*Math.sin(time*11+i);
+   poly([[x-9,4],[x+2,-h-6],[x+9,4]],"#ec5a16");
+   poly([[x-5,4],[x,-h*.65],[x+5,4]],"#ffce42");
+  }
+ }else{
+  const r=o.r;
+  poly([[-r,4],[-r*.7,-r*.8],[r*.2,-r],
+   [r,-r*.2],[r*.7,r*.7],[-r*.6,r*.8]],"#795238");
+  poly([[-r,4],[-r*.7,-r*.8],[r*.2,-r],
+   [r*.4,-r*.1],[-r*.6,r*.3]],"#b88b5e");
+ }
+ g.restore();
+}
+
+function drawChest(){
+ let x=chest.x,y=chest.y;
+ let glow=g.createRadialGradient(x,y,3,x,y,85);
+ glow.addColorStop(0,"#ffd95e88");
+ glow.addColorStop(1,"#ffd95e00");
+ circle(x,y,85,glow);
+ ellipse(x,y+23,42,16,"#4d311e66");
+ rect(x-35,y-18,70,45,"#5d3925");
+ rect(x-32,y-15,64,39,"#925829");
+ rect(x-35,y-23,70,18,"#b17a32");
+ rect(x-35,y-6,70,5,"#f6ce63");
+ rect(x-23,y-23,6,50,"#edc05b");
+ rect(x+17,y-23,6,50,"#edc05b");
+ rect(x-7,y-8,14,17,"#f8d974");
+ circle(x,y,3,"#322516");
+ text("؟",x,y-50+Math.sin(time*3)*5,36,"#ffe17c");
+ text("صندوق الحظ",x,y+47,16,"#fff5cc");
+ if(dist(p,chest)<110){
+  panel(x-102,y-109,204,34);
+  text(boxCool>0?"انتظر "+Math.ceil(boxCool):
+   "E | فتح مقابل 100 نقطة",x,y-92,15,"#fada85");
+ }
+}
+
+function person(a,isPlayer){
+ g.save();g.translate(a.x,a.y);
+ let scale=!isPlayer&&a.big?1.32:1;
+ g.scale(scale,scale);
+
+ ellipse(3,14,21,12,"#38271955");
+ if(isPlayer&&p.inv>0){
+  circle(0,0,30,"#6adfff40");
+  g.strokeStyle="#91eaff";g.lineWidth=2;
+  g.beginPath();g.arc(0,0,30,0,TAU);g.stroke();
+ }
+
+ let bob=isPlayer?0:Math.sin(a.walk)*2;
+ g.translate(0,bob);
+ const cloth=isPlayer?"#f5f2e6":
+  a.fast?"#a38d6a":a.style===1?"#887c67":"#b9ad91";
+ const skin=isPlayer?"#bf8556":a.hit>0?"#fff":"#759066";
+
+ line(-7,9,-8,21,"#3c3026",7);
+ line(7,9,8,21,"#3c3026",7);
+
+ poly([[-12,-8],[12,-8],[17,17],
+  [7,22],[-3,18],[-16,22]],cloth);
+ line(0,-5,0,16,"#82745e77",2);
+
+ if(!isPlayer){
+  line(-12,-3,-22,7,cloth,8);
+  line(12,-3,22,7,cloth,8);
+  circle(-22,7,5,skin);circle(22,7,5,skin);
+  line(-9,8,-4,12,"#5b5145",3);
+  line(9,3,4,9,"#5b5145",3);
+ }else{
+  let dx=Math.cos(a.angle),dy=Math.sin(a.angle);
+  line(-10,-2,dx*16,dy*16,"#ece8dc",8);
+  line(10,-2,dx*16,dy*16,"#ece8dc",8);
+  line(dx*8,dy*8,dx*30,dy*30,"#23343f",10);
+  line(dx*10,dy*10,dx*32,dy*32,
+   weapons[weapon].color,4);
+  circle(dx*32,dy*32,5,weapons[weapon].color);
+ }
+
+ let red=isPlayer||a.style===0;
+ let scarf=red?"#e6d8cd":"#e1ded0";
+
+ poly([[-14,-22],[13,-22],[18,2],
+  [11,7],[7,-7],[-9,-7],[-16,5]],scarf);
+
+ circle(0,-12,12,skin);
+ if(isPlayer){
+  ellipse(0,-6,8,5,"#4b3327");
+ }
+
+ ellipse(0,-23,15,8,scarf);
+ if(red){
+  for(let i=-10;i<=10;i+=5){
+   line(i,-28,i+4,-20,"#ba3837",2);
+  }
+  for(let i=-27;i<-18;i+=4)
+   line(-12,i,12,i,"#c94543",1.5);
+  line(-14,-20,-15,0,"#c54a43",4);
+  line(14,-20,15,0,"#c54a43",4);
+ }
+
+ line(-13,-20,13,-20,"#222323",4);
+ circle(-4,-12,2.4,isPlayer?"#35251b":"#ff4a32");
+ circle(4,-12,2.4,isPlayer?"#35251b":"#ff4a32");
+
+ if(!isPlayer){
+  line(-4,-5,4,-5,"#33432e",2);
+  if(a.hp<a.max){
+   rect(-18,-39,36,5,"#332525");
+   rect(-18,-39,36*Math.max(0,a.hp/a.max),5,"#b8da60");
+  }
+ }
+ g.restore();
+}
+
+function sky(night){
+ const sky=g.createLinearGradient(0,0,0,91);
+ sky.addColorStop(0,night>.5?"#101c38":"#70adce");
+ sky.addColorStop(1,night>.5?"#615367":"#f1ca8a");
+ rect(0,0,W,85,sky);
+
+ if(night>.45){
+  for(let i=0;i<55;i++)
+   circle((i*177)%1200,5+(i*47)%58,1,"#ffffdc");
+ }
+
+ let cycle=time/90*TAU;
+ let sunX=600+Math.cos(cycle)*350;
+ let moonX=600-Math.cos(cycle)*350;
+
+ if(night<.8){
+  circle(sunX,35,30,"#ffed9c55");
+  circle(sunX,35,21,"#ffe79b");
+ }
+ if(night>.2){
+  circle(moonX,34,20,"#f2f2d9");
+  circle(moonX+8,28,17,"#27314a");
+ }
+
+ for(let i=0;i<16;i++){
+  let x=i*85;
+  let h=23+Math.sin(i*73)*14;
+  poly([[x-70,85],[x,85-h],[x+70,85]],
+   night>.5?"#2b2b3b":"#926c53");
+  poly([[x,85-h],[x+19,85],[x+70,85]],
+   night>.5?"#1d2334":"#6e503d");
+ }
+}
+
+function drawHUD(){
+ panel(15,12,267,60);
+ text("CALL OF SAUDI",148,31,21,"#edbf62");
+ text("المرحلة "+(1+Math.floor(time/45)),
+  148,55,15,"#fff");
+
+ panel(490,10,220,60);
+ text("وقت البقاء",600,25,14,"#d9c49f");
+ text(format(time),600,49,29,"#fff");
+
+ panel(1000,6,190,69);
+
+ panel(15,99,240,74);
+ text("الصحة",238,117,15,"#fff","right");
+ text(Math.ceil(p.hp)+" / 100",30,117,15,
+  "#fff","left");
+ rect(30,134,209,20,"#4d2927");
+ rect(30,134,209*p.hp/100,20,
+  p.hp>30?"#60be79":"#ee514a");
+
+ panel(15,181,240,66);
+ text("الزومبي: "+kills,239,200,17,"#fff","right");
+ text("النقاط: "+coins,239,229,18,"#f2c75e","right");
+
+ panel(960,99,225,72);
+ text(weapons[weapon].name,1072,121,18,
+  weapons[weapon].color);
+ text("طاقة غير محدودة  ∞",1072,149,15,"#eee");
+
+ panel(1093,182,92,41);
+ text("Ⅱ",1139,203,23);
+ panel(991,182,92,41);
+ text(sound?"صوت":"صامت",1037,203,15);
+
+ panel(15,258,240,36);
+ text("أفضل بقاء: "+format(Math.max(best,time)),
+  135,276,15,"#f4d181");
+
+ if(noteTime>0){
+  panel(340,103,520,45);
+  text(note,600,126,18,"#ffe092");
+ }
+
+ if(!touchMode){
+  panel(298,692,604,36);
+  text("Q تبديل  |  E صندوق الحظ  |  F تصويب تلقائي  |  P إيقاف",
+   600,710,16,"#e9dfc9");
+ }
+
+ if(autoFire){
+  text("التصويب التلقائي مفعّل",600,674,15,"#9effb3");
+ }
+
+ if(touchMode){
+  let jx=joy.id!==null?joy.bx:130;
+  let jy=joy.id!==null?joy.by:595;
+  circle(jx,jy,78,"#10182066");
+  circle(jx+joy.x*50,jy+joy.y*50,34,"#e5d3acaa");
+
+  circle(1060,590,72,"#912f2ebb");
+  text("طاقة",1060,590,23);
+  circle(900,628,52,"#182b3ecc");
+  text("تبديل",900,628,17);
+  circle(930,493,49,"#a77a29dd");
+  text("الصندوق",930,493,15);
+  circle(1120,443,43,autoFire?"#247544cc":"#333333cc");
+  text("تلقائي",1120,443,15);
+ }
+
+ if(!touchMode&&mouse.active&&!autoFire){
+  const x=mouse.x,y=mouse.y;
+  g.strokeStyle="#fff";g.lineWidth=2;
+  g.beginPath();g.arc(x,y,10,0,TAU);g.stroke();
+  line(x-16,y,x-6,y,"#fff");
+  line(x+6,y,x+16,y,"#fff");
+  line(x,y-16,x,y-6,"#fff");
+  line(x,y+6,x,y+16,"#fff");
+ }
+
+ if(damageFlash>0){
+  rect(0,0,W,H,"rgba(190,20,10,"+damageFlash*.45+")");
+ }
+
+ // اتجاه صندوق الحظ
+ let cx=chest.x-cam.x,cy=chest.y-cam.y;
+ if(cx<30||cy<90||cx>W-30||cy>H-40){
+  let a=Math.atan2(cy-H/2,cx-W/2);
+  let x=clamp(cx,65,W-65),y=clamp(cy,320,H-110);
+  g.save();g.translate(x,y);g.rotate(a);
+  poly([[20,0],[-12,-12],[-6,0],[-12,12]],"#ffe16d");
+  g.restore();
+  text("الصندوق",x,y+25,13,"#fff");
+ }
+}
+
+function draw(){
+ g.clearRect(0,0,W,H);
+ const night=(1-Math.cos(time/90*TAU))/2;
+
+ g.save();
+ g.translate(-cam.x+rand(-shake,shake),
+  -cam.y+rand(-shake,shake));
+ g.drawImage(world,0,0);
+ mountains();
+
+ let sorted=[...objects,...zombies,p];
+ sorted.sort((a,b)=>a.y-b.y);
+
+ drawChest();
+
+ for(let h of pickups){
+  circle(h.x,h.y,16,"#e8e8d8");
+  rect(h.x-4,h.y-11,8,22,"#36ae5a");
+  rect(h.x-11,h.y-4,22,8,"#36ae5a");
+ }
+
+ for(const a of sorted){
+  if(a.x<cam.x-130||a.x>cam.x+W+130||
+    a.y<cam.y-130||a.y>cam.y+H+130)continue;
+  if(a.type)drawObject(a);
+  else person(a,a===p);
+ }
+
+ for(const b of shots){
+  line(b.x,b.y,b.x-b.vx*.024,b.y-b.vy*.024,
+   b.color,4);
+  circle(b.x,b.y,b.blast?9:5,b.color);
+  circle(b.x,b.y,2,"#fff");
+ }
+
+ for(const a of particles){
+  g.globalAlpha=clamp(a.life*3,0,1);
+  circle(a.x,a.y,a.r,a.color);
+ }
+ g.globalAlpha=1;
+ g.restore();
+
+ if(night>.03){
+  let nx=p.x-cam.x,ny=p.y-cam.y;
+  let shade=g.createRadialGradient(nx,ny,60,nx,ny,650);
+  shade.addColorStop(0,"rgba(10,20,50,"+night*.12+")");
+  shade.addColorStop(1,"rgba(5,12,40,"+night*.76+")");
+  rect(0,0,W,H,shade);
+ }
+
+ sky(night);
+ drawHUD();
+}
+
+function gameOver(){
+ state="over";
+ if(time>best){
+  best=time;
+  try{localStorage.setItem("saudiBest",String(best))}
+  catch(e){}
+ }
+ menu.classList.remove("hidden");
+ desc.innerHTML="انتهت المعركة<br>مدة بقائك: "+
+  format(time)+" — الزومبي: "+kills+
+  "<br>النقاط المتبقية: "+coins;
+ record.textContent="أفضل مدة بقاء: "+format(best);
+ start.textContent="إعادة اللعب";
+ beep(65,.7,"triangle");
+}
+
+function pause(){
+ if(state==="playing"){
+  state="paused";
+  keys={};fire=false;fireId=null;
+  joy.id=null;joy.x=joy.y=0;
+  menu.classList.remove("hidden");
+  desc.textContent="اللعبة متوقفة مؤقتًا — "+format(time);
+  start.textContent="متابعة اللعب";
+ }else if(state==="paused"){
+  state="playing";
+  menu.classList.add("hidden");
+ }
+}
+
+start.onclick=()=>{
+ try{
+  if(!audio)audio=new(window.AudioContext||
+   window.webkitAudioContext)();
+  audio.resume();
+ }catch(e){}
+ if(state!=="paused")reset();
+ state="playing";
+ menu.classList.add("hidden");
+ beep(660,.2);
+};
+
+window.addEventListener("keydown",e=>{
+ if(["Space","ArrowUp","ArrowDown","ArrowRight",
+  "ArrowLeft"].includes(e.code))e.preventDefault();
+ keys[e.code]=true;
+ if(e.repeat)return;
+ if(e.code==="KeyP"||e.code==="Escape"){pause();return}
+ if(state!=="playing")return;
+ if(e.code==="KeyE")openBox();
+ if(e.code==="KeyQ")switchWeapon();
+ if(e.code==="KeyF"){
+  autoFire=!autoFire;
+  message(autoFire?"تم تشغيل التصويب التلقائي":
+   "تم إيقاف التصويب التلقائي");
+ }
+});
+
+window.addEventListener("keyup",e=>keys[e.code]=false);
+
+function point(e){
+ const r=canvas.getBoundingClientRect();
+ return{x:(e.clientX-r.left)*W/r.width,
+ y:(e.clientY-r.top)*H/r.height};
+}
+
+canvas.addEventListener("pointerdown",e=>{
+ e.preventDefault();
+ if(state!=="playing")return;
+ let a=point(e);
+ const near=(x,y,r)=>Math.hypot(a.x-x,a.y-y)<r;
+
+ if(a.x>1093&&a.x<1185&&a.y>182&&a.y<223){
+  pause();return;
+ }
+ if(a.x>991&&a.x<1083&&a.y>182&&a.y<223){
+  sound=!sound;return;
+ }
+
+ try{canvas.setPointerCapture(e.pointerId)}catch(err){}
+
+ if(e.pointerType==="touch"||e.pointerType==="pen"){
+  touchMode=true;
+  if(near(930,493,55)){openBox();return}
+  if(near(900,628,58)){switchWeapon();return}
+  if(near(1120,443,48)){autoFire=!autoFire;return}
+
+  if(a.x<550&&joy.id===null){
+   joy.id=e.pointerId;joy.bx=a.x;joy.by=a.y;
+   joy.x=joy.y=0;
+  }else{
+   fire=true;fireId=e.pointerId;
+  }
+ }else{
+  mouse={...a,active:true};
+  fire=true;fireId=e.pointerId;
+ }
+});
+
+canvas.addEventListener("pointermove",e=>{
+ let a=point(e);
+ if(e.pointerId===joy.id){
+  let dx=a.x-joy.bx,dy=a.y-joy.by;
+  let d=Math.max(50,Math.hypot(dx,dy));
+  joy.x=dx/d;joy.y=dy/d;
+ }else if(e.pointerType==="mouse"){
+  mouse={...a,active:true};
+ }
+});
+
+function release(e){
+ if(e.pointerId===joy.id){
+  joy.id=null;joy.x=joy.y=0;
+ }
+ if(e.pointerId===fireId){
+  fire=false;fireId=null;
+ }
+}
+window.addEventListener("pointerup",release);
+window.addEventListener("pointercancel",release);
+window.addEventListener("blur",()=>{
+ if(state==="playing")pause();
+});
+document.addEventListener("visibilitychange",()=>{
+ if(document.hidden&&state==="playing")pause();
+});
+
+canvas.oncontextmenu=e=>e.preventDefault();
+
+createWorld();
+reset();
+
+record.textContent="أفضل مدة بقاء: "+format(best);
+
+let last=performance.now();
+
+function loop(now){
+ let dt=Math.min(.033,(now-last)/1000);
+ last=now;
+ if(state==="playing")update(dt);
+ draw();
+ requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
